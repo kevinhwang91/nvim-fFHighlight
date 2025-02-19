@@ -43,24 +43,16 @@ Install nvim-fFHighlight with [Packer.nvim](https://github.com/wbthomason/packer
 use {'kevinhwang91/nvim-fFHighlight'}
 ```
 
-### Minimal configuration
-
-```lua
-require('fFHighlight').setup()
-```
-
 ### Usage
 
-After using [Minimal configuration](#Minimal-configuration):
-
-The built-in `f` and `F` have been improved, enjoy!
+This plugin is out-of-the-box, so the built-in `f` and `F` have been improved, enjoy!
 
 ## Documentation
 
 ### Setup and description
 
 ```lua
-{
+require('fFHighlight').setup({
     disable_keymap = {
         description = [[Disable keymaps, users should map them manually]],
         default = false
@@ -79,7 +71,7 @@ The built-in `f` and `F` have been improved, enjoy!
                         more details. If this value is `{}`, will disable sign for prompt]],
         default = {text = '->', text_hl = 'fFPromptSign', culhl = 'fFPromptSign'}
     }
-}
+})
 ```
 
 ### Highlight

@@ -7,7 +7,6 @@ local fn = vim.fn
 local ns
 local ffi
 
-local initialized
 local signGroup
 local signPriority
 local wordRegex
@@ -255,7 +254,6 @@ end
 --- Find the character to be typed on the current line
 ---@param backward? boolean the direction of finding character. true is backward, otherwise is forward
 function M.findChar(backward)
-    assert(initialized, [[Not initialized yet, `require('fFHighlight').setup()` is required]])
     local mode = api.nvim_get_mode().mode
     assert(validMode(mode), 'Only support normal or visual mode')
 
@@ -419,10 +417,10 @@ function M.setup(opts)
         prompt_sign_define = {config.prompt_sign_define, 'table', true}
     })
 
-    if not initialized then
-        initialize(config)
-        initialized = true
-    end
+    initialize(config)
+    print("fFHighlight setup is running")
 end
+
+M.setup({})
 
 return M
