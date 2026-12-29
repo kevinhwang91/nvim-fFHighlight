@@ -5,7 +5,6 @@ local api = vim.api
 local fn = vim.fn
 
 local ns
-local ffi
 
 local initialized
 local signGroup
@@ -82,7 +81,7 @@ function Context:build(char, lnum, cols, wordRanges, bufnr, winid, hlPriority)
 end
 
 function Context:valid()
-    local charValid = type(self.char) == 'string' and #self.char == 1
+    local charValid = type(self.char) == 'string' and #self.char > 0
     local indexValid = type(self.lnum) == 'number' and type(self.cols) == 'table'
     local winValid = self.winid and self.winid > 0 and api.nvim_win_is_valid(self.winid)
     return charValid and indexValid and winValid
@@ -230,17 +229,6 @@ local function findWordRangesInLineWithCols(line, cols)
     return ranges
 end
 
-local function getKeystroke()
-    ---@diagnostic disable-next-line: undefined-field
-    local nr = ffi and ffi.C.get_keystroke(nil) or fn.getchar()
-    -- C-c throw E5108: Error executing lua Keyboard interrupt
-    -- `got_int` have been set to true, need an extra pcall command to eat it
-    if ffi and nr == 3 then
-        pcall(vim.cmd, '')
-    end
-    return nr > 0 and nr < 128 and ('%c'):format(nr) or ''
-end
-
 local function isFloatWin(winid)
     return fn.win_gettype(winid) == 'popup'
 end
@@ -271,13 +259,15 @@ function M.findChar(backward)
             cmd('redraw')
         end
     end
-    local char = getKeystroke()
+    -- getchar() consumes typeahead and returns a codepoint, or a string for special keys.
+    local ok, key = pcall(fn.getchar)
     if signId then
         fn.sign_unplace(signGroup, {buffer = bufnr, id = signId})
     end
-    if #char == 0 then
+    if not ok or type(key) ~= 'number' or key <= 0 or key == 3 or key == 27 then
         return
     end
+    local char = fn.nr2char(key)
     local curLine = api.nvim_get_current_line()
     local cols, curColIdx = findCharColsInLine(curLine, char, curCol)
     clearVirtText(bufnr)
@@ -303,7 +293,7 @@ function M.findChar(backward)
     local nextColIdx
     local cnt = vim.v.count1
     if backward then
-        nextColIdx = curColIdx <= 0 and -curColIdx or curColIdx - cnt
+        nextColIdx = curColIdx <= 0 and -curColIdx - cnt + 1 or curColIdx - cnt
     else
         nextColIdx = curColIdx < 0 and -curColIdx + cnt or curColIdx + cnt
     end
@@ -353,13 +343,6 @@ function M.dispose()
 end
 
 local function initialize(config)
-    local ok, res = pcall(require, 'ffi')
-    if ok then
-        ffi = res
-        ffi.cdef([[
-            int get_keystroke(void *dummy_ptr);
-        ]])
-    end
     ns = api.nvim_create_namespace('fF-highlight')
 
     if not config.disable_keymap then

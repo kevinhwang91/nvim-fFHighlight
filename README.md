@@ -25,7 +25,7 @@ Highlight the chars and words searched by `f` and `F`.
 
 ## Features
 
-- Highlight the chars searched by `f` and `F`
+- Highlight the chars searched by `f` and `F`, including multibyte characters such as `中` and `é`
 - Highlight the words including the searched chars
 - Overlap the chars as numbers to jump faster
 
@@ -54,6 +54,9 @@ require('fFHighlight').setup()
 After using [Minimal configuration](#Minimal-configuration):
 
 The built-in `f` and `F` have been improved, enjoy!
+
+Counts work in both directions. For example, `2F中` jumps to the second
+previous `中`. Press `Esc` to cancel and keep the previous search for `;` and `,`.
 
 ## Documentation
 
