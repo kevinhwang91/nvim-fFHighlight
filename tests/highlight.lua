@@ -145,3 +145,27 @@ motion('F ', 12)
 plugin.move()
 assert(next(words('fFHintWords')) == nil)
 assert(next(words('fFHintCurrentWord')) == nil)
+
+-- Failed marks must not shift later IDs or produce one warning per match.
+line('x a a a a a a')
+motion('fa', 2)
+local notify, warnings = vim.notify, 0
+vim.notify = function()
+    warnings = warnings + 1
+end
+api.nvim_buf_set_extmark = function(buf, namespace, row, col, opts)
+    if col == 4 or col == 8 then
+        error('simulated extmark failure')
+    end
+    return set(buf, namespace, row, col, opts)
+end
+plugin.move()
+api.nvim_buf_set_extmark = set
+vim.notify = notify
+assert(warnings == 1)
+assert(vim.tbl_count(hints()) == 4)
+motion(';', 4)
+plugin.move()
+local recovered = hints()
+assert(vim.tbl_count(recovered) == 6)
+assert(recovered[8].text == 'a' and recovered[10].text == '3')

@@ -16,7 +16,6 @@ local disablePromptSign
 local numberHintThreshold
 
 local function setVirtTextOverlap(ctx, col, text, hlName, priority, id)
-    -- may throw error: value outside range while editing
     local ok, res = pcall(api.nvim_buf_set_extmark, ctx.bufnr, ns, ctx.lnum - 1, col - 1, {
         id = id,
         virt_text = {{text, hlName}},
@@ -24,7 +23,15 @@ local function setVirtTextOverlap(ctx, col, text, hlName, priority, id)
         hl_mode = 'combine',
         priority = priority
     })
-    return ok and res or nil
+    if ok then
+        return res
+    end
+    -- A concurrent edit can invalidate a position. Report other failures once per search.
+    if not ctx.warned and api.nvim_buf_is_loaded(ctx.bufnr)
+        and api.nvim_buf_get_changedtick(ctx.bufnr) == ctx.changedtick then
+        ctx.warned = true
+        vim.notify('fFHighlight: ' .. tostring(res), vim.log.levels.WARN)
+    end
 end
 
 local function getHintPriority(bufnr, row, lineLength)
@@ -71,10 +78,16 @@ local function refreshHint(ctx, backwardColIdx, forwardColIdx)
     end
 
     local ids = ctx.virtTextIds
+    local complete = true
     local function draw(i, number)
         local text = number and tostring(number) or ctx.char
         local hl = number and 'fFHintNumber' or 'fFHintChar'
-        ids[i] = setVirtTextOverlap(ctx, ctx.cols[i], text, hl, ctx.hlPriority, ids[i]) or ids[i]
+        local id = setVirtTextOverlap(ctx, ctx.cols[i], text, hl, ctx.hlPriority, ids[i])
+        if id then
+            ids[i] = id
+        else
+            complete = false
+        end
     end
     if not ctx.numbers then
         for i = 1, #ctx.cols do
@@ -93,7 +106,7 @@ local function refreshHint(ctx, backwardColIdx, forwardColIdx)
             end
         end
     end
-    ctx.numbers = numbers
+    ctx.numbers = complete and numbers or nil
 end
 
 local function highlightWords(ctx, line)
@@ -125,9 +138,12 @@ end
 local function refreshCurrentWord(ctx, idx)
     local word = ctx.words and ctx.words[idx]
     if word and word ~= ctx.currentWord then
-        ctx.curWordVirtTextId = setVirtTextOverlap(ctx, word.col, word.text, 'fFHintCurrentWord',
+        local id = setVirtTextOverlap(ctx, word.col, word.text, 'fFHintCurrentWord',
             ctx.hlPriority - 1, ctx.curWordVirtTextId)
-        ctx.currentWord = word
+        if id then
+            ctx.curWordVirtTextId = id
+            ctx.currentWord = word
+        end
     end
 end
 
