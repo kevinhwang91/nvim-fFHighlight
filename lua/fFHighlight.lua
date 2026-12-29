@@ -28,78 +28,75 @@ local function setVirtTextOverlap(bufnr, row, col, char, hlName, opts)
     return ok and res or nil
 end
 
-local function getHighestVirtTextPriorityInLine(bufnr, row)
-    local marks
-    if has09 then
-        marks = api.nvim_buf_get_extmarks(bufnr, -1, {row, 0}, {row + 1, 0}, {details = true})
-    else
-        marks = {}
-        for _, n in pairs(api.nvim_get_namespaces()) do
-            if n ~= ns then
-                for _, m in ipairs(api.nvim_buf_get_extmarks(bufnr, n, {row, 0}, {row + 1, 0}, {details = true})) do
-                    table.insert(marks, m)
-                end
+local function getHintPriority(bufnr, row, lineLength)
+    local max = 2048
+    local opts = {details = true}
+    if fn.has('nvim-0.10') == 1 then
+        opts.type = 'virt_text'
+    end
+    local function scan(namespace)
+        -- Both bounds are inclusive. The first column of the next line is unrelated.
+        local marks = api.nvim_buf_get_extmarks(bufnr, namespace, {row, 0}, {row, lineLength}, opts)
+        for _, mark in ipairs(marks) do
+            local details = mark[4]
+            if details.virt_text and details.priority > max then
+                max = details.priority
             end
         end
     end
-    local max = 2048
-    for _, m in ipairs(marks) do
-        local details = m[4]
-        if details.virt_text and max < details.priority then
-            max = details.priority
+    if has09 then
+        scan(-1)
+    else
+        for _, namespace in pairs(api.nvim_get_namespaces()) do
+            if namespace ~= ns then
+                scan(namespace)
+            end
         end
     end
-    return max
+    -- Reserve three priority levels for words, the current word and characters.
+    return math.min(max + 3, 65535)
 end
 
 local context
 
 local function refreshHint(ctx, backwardColIdx, forwardColIdx)
-    local bufnr, lnum, cols, char = ctx.bufnr, ctx.lnum, ctx.cols, ctx.char
-    local changedIds = {}
-    local priority = ctx.hlPriority
-    if not ctx.virtTextIds then
-        local virtTextIds = {}
-        for _, col in ipairs(cols) do
-            local id = setVirtTextOverlap(bufnr, lnum - 1, col - 1, char, 'fFHintChar',
-                {priority = priority})
-            if id then
-                table.insert(virtTextIds, id)
-                changedIds[id] = true
-            end
+    local numbers = {}
+    for n = numberHintThreshold, 9 do
+        local left, right = backwardColIdx - n, forwardColIdx + n
+        if ctx.cols[left] then
+            numbers[left] = n
         end
-        ctx.virtTextIds = virtTextIds
+        if ctx.cols[right] then
+            numbers[right] = n
+        end
     end
 
-    for i = math.min(backwardColIdx - numberHintThreshold, #cols), 1, -1 do
-        local id = ctx.virtTextIds[i]
-        local col = cols[i]
-        local num = backwardColIdx - i
-        if num > 9 then
-            break
-        end
-        setVirtTextOverlap(bufnr, lnum - 1, col - 1, tostring(num), 'fFHintNumber',
-            {id = id, priority = priority})
-        changedIds[id] = true
+    local ids = ctx.virtTextIds
+    local function draw(i, number)
+        local text = number and tostring(number) or ctx.char
+        local hl = number and 'fFHintNumber' or 'fFHintChar'
+        local id = setVirtTextOverlap(ctx.bufnr, ctx.lnum - 1, ctx.cols[i] - 1, text, hl,
+            {id = ids[i], priority = ctx.hlPriority})
+        ids[i] = id or ids[i]
     end
-    for i = forwardColIdx + numberHintThreshold, #cols do
-        local id = ctx.virtTextIds[i]
-        local col = cols[i]
-        local num = i - forwardColIdx
-        if num > 9 then
-            break
+    if not ctx.numbers then
+        for i = 1, #ctx.cols do
+            draw(i, numbers[i])
         end
-        setVirtTextOverlap(bufnr, lnum - 1, col - 1, tostring(num), 'fFHintNumber',
-            {id = id, priority = priority})
-        changedIds[id] = true
-    end
-    for i, id in ipairs(ctx.virtTextIds) do
-        if not changedIds[id] then
-            local col = cols[i]
-            setVirtTextOverlap(bufnr, lnum - 1, col - 1, char, 'fFHintChar',
-                {id = id, priority = priority})
+    else
+        -- Only old and new digit positions can change on a repeat motion.
+        for i in pairs(ctx.numbers) do
+            if not numbers[i] then
+                draw(i)
+            end
+        end
+        for i, n in pairs(numbers) do
+            if ctx.numbers[i] ~= n then
+                draw(i, n)
+            end
         end
     end
+    ctx.numbers = numbers
 end
 
 local function refreshCurrentWord(ctx, curColIdx)
@@ -248,7 +245,7 @@ function M.findChar(backward)
             augroup END
         ]])
     end
-    local hlPriority = getHighestVirtTextPriorityInLine(bufnr, lnum - 1) + 3
+    local hlPriority = getHintPriority(bufnr, lnum - 1, #curLine)
 
     local wordRanges
     if not disableWordsHl then
@@ -263,6 +260,7 @@ function M.findChar(backward)
         char = char,
         lnum = lnum,
         cols = cols,
+        virtTextIds = {},
         wordRanges = wordRanges,
         bufnr = bufnr,
         winid = winid,

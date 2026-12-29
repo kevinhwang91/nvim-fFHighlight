@@ -74,3 +74,46 @@ plugin.move()
 vim.cmd('vsplit')
 assert(#marks() == 0)
 vim.cmd('close')
+
+local function hints()
+    local byCol = {}
+    for _, mark in ipairs(marks()) do
+        local text, hl = unpack(mark[4].virt_text[1])
+        if hl == 'fFHintChar' or hl == 'fFHintNumber' then
+            assert(not byCol[mark[3]], 'duplicate character hint')
+            byCol[mark[3]] = {text = text, priority = mark[4].priority}
+        end
+    end
+    return byCol
+end
+
+line('x' .. ('中'):rep(30))
+api.nvim_buf_set_lines(0, 1, 1, false, {'next'})
+local other = api.nvim_create_namespace('other')
+local high = {virt_text = {{'!'}}, priority = 65535}
+api.nvim_buf_set_extmark(0, other, 1, 0, high)
+motion('f中', 1)
+plugin.move()
+assert(hints()[1].priority == 2051)
+api.nvim_buf_set_extmark(0, other, 0, 0, high)
+motion('14f中', 43)
+plugin.move()
+local before = hints()
+assert(before[43].priority == 65535)
+assert(before[34].text == '3' and before[52].text == '3')
+
+local writes = 0
+local set = api.nvim_buf_set_extmark
+api.nvim_buf_set_extmark = function(...)
+    writes = writes + 1
+    return set(...)
+end
+motion(';', 46)
+plugin.move()
+api.nvim_buf_set_extmark = set
+assert(writes <= 17, 'repeat motion rewrote unchanged hints')
+local after = hints()
+assert(after[34].text == '4' and after[52].text == '中')
+assert(after[19].text == '9' and after[73].text == '9')
+assert(after[16].text == '中' and after[76].text == '中')
+assert(vim.tbl_count(after) == 30)
