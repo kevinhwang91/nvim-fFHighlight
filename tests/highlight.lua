@@ -2,7 +2,9 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 local api = vim.api
 local plugin = require('fFHighlight')
+assert(not pcall(plugin.setup, {number_hint_threshold = 2.5}))
 plugin.setup()
+assert(vim.fn.sign_getdefined('PromptSign')[1].texthl == 'fFPromptSign')
 
 local function line(text, col)
     api.nvim_buf_set_lines(0, 0, -1, false, {text})

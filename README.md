@@ -74,13 +74,14 @@ previous `中`. Press `Esc` to cancel and keep the previous search for `;` and `
     },
     number_hint_threshold = {
         description = [[If the count of repeating latest `f` or `F` to the char is equal or greater
-                        than this value, use number to overlap char. minimal value is 2]],
+                        than this value, use a number to overlap the char. Must be an integer
+                        of at least 2. Values above 9 disable number hints]],
         default = 3
     },
     prompt_sign_define = {
         description = [[The optional dict argument for sign_define(), `:h sign_define()` for
                         more details. If this value is `{}`, will disable sign for prompt]],
-        default = {text = '->', text_hl = 'fFPromptSign', culhl = 'fFPromptSign'}
+        default = {text = '->', texthl = 'fFPromptSign', culhl = 'fFPromptSign'}
     }
 }
 ```

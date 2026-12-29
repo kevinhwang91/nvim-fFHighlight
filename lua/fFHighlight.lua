@@ -387,7 +387,7 @@ function M.setup(opts)
     else
         config.prompt_sign_define = vim.tbl_deep_extend('keep', config.prompt_sign_define or {}, {
             text = '->',
-            text_hl = 'fFPromptSign',
+            texthl = 'fFPromptSign',
             culhl = 'fFPromptSign'
         })
     end
@@ -396,8 +396,8 @@ function M.setup(opts)
         disable_words_hl = {config.disable_words_hl, 'boolean'},
         number_hint_threshold = {
             config.number_hint_threshold, function(v)
-            return type(v) == 'number' and v > 1
-        end, 'a number greater than 1'
+                return type(v) == 'number' and v >= 2 and v % 1 == 0
+            end, 'an integer greater than or equal to 2'
         },
         prompt_sign_define = {config.prompt_sign_define, 'table', true}
     })
