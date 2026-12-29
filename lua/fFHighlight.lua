@@ -15,15 +15,14 @@ local disableWordsHl
 local disablePromptSign
 local numberHintThreshold
 
-local function setVirtTextOverlap(bufnr, row, col, char, hlName, opts)
-    opts = opts or {}
+local function setVirtTextOverlap(ctx, col, text, hlName, priority, id)
     -- may throw error: value outside range while editing
-    local ok, res = pcall(api.nvim_buf_set_extmark, bufnr, ns, row, col, {
-        id = opts.id,
-        virt_text = {{char, hlName}},
+    local ok, res = pcall(api.nvim_buf_set_extmark, ctx.bufnr, ns, ctx.lnum - 1, col - 1, {
+        id = id,
+        virt_text = {{text, hlName}},
         virt_text_pos = 'overlay',
         hl_mode = 'combine',
-        priority = opts.priority
+        priority = priority
     })
     return ok and res or nil
 end
@@ -75,9 +74,7 @@ local function refreshHint(ctx, backwardColIdx, forwardColIdx)
     local function draw(i, number)
         local text = number and tostring(number) or ctx.char
         local hl = number and 'fFHintNumber' or 'fFHintChar'
-        local id = setVirtTextOverlap(ctx.bufnr, ctx.lnum - 1, ctx.cols[i] - 1, text, hl,
-            {id = ids[i], priority = ctx.hlPriority})
-        ids[i] = id or ids[i]
+        ids[i] = setVirtTextOverlap(ctx, ctx.cols[i], text, hl, ctx.hlPriority, ids[i]) or ids[i]
     end
     if not ctx.numbers then
         for i = 1, #ctx.cols do
@@ -99,26 +96,38 @@ local function refreshHint(ctx, backwardColIdx, forwardColIdx)
     ctx.numbers = numbers
 end
 
-local function refreshCurrentWord(ctx, curColIdx)
-    if not ctx.wordRanges then
+local function highlightWords(ctx, line)
+    if not wordRegex:match_str(ctx.char) then
         return
     end
-    local bufnr, lnum = ctx.bufnr, ctx.lnum
-    local curCol = ctx.cols[curColIdx]
-    local startCol, endCol
-    for _, range in ipairs(ctx.wordRanges) do
-        local s, e = unpack(range)
-        if s <= curCol and curCol <= e then
-            startCol, endCol = s, e
+    local words = {}
+    local idx, offset = 1, 0
+    while ctx.cols[idx] and offset < #line do
+        -- match_line returns zero-based byte offsets relative to the start of the scan.
+        local s, e = wordRegex:match_line(ctx.bufnr, ctx.lnum - 1, offset, #line)
+        if not s then
             break
         end
+        local first = offset + s + 1
+        offset = offset + e
+        if ctx.cols[idx] >= first and ctx.cols[idx] <= offset then
+            local word = {col = first, text = line:sub(first, offset)}
+            setVirtTextOverlap(ctx, first, word.text, 'fFHintWords', ctx.hlPriority - 2)
+            repeat
+                words[idx] = word
+                idx = idx + 1
+            until not ctx.cols[idx] or ctx.cols[idx] > offset
+        end
     end
+    ctx.words = words
+end
 
-    if startCol and endCol then
-        local curLine = api.nvim_get_current_line()
-        ctx.curWordVirtTextId = setVirtTextOverlap(bufnr, lnum - 1, startCol - 1,
-            curLine:sub(startCol, endCol), 'fFHintCurrentWord',
-            {id = ctx.curWordVirtTextId, priority = ctx.hlPriority - 1})
+local function refreshCurrentWord(ctx, idx)
+    local word = ctx.words and ctx.words[idx]
+    if word and word ~= ctx.currentWord then
+        ctx.curWordVirtTextId = setVirtTextOverlap(ctx, word.col, word.text, 'fFHintCurrentWord',
+            ctx.hlPriority - 1, ctx.curWordVirtTextId)
+        ctx.currentWord = word
     end
 end
 
@@ -154,31 +163,6 @@ local function findCharColsInLine(line, char, col)
         end
     end
     return cols, i
-end
-
-local function findWordRangesInLineWithCols(line, cols)
-    local ranges = {}
-    local lastIdx = 1
-    local lastOff = 1
-    local col = cols[lastIdx]
-    while col and #line > 0 do
-        -- s is inclusive and e is exclusive
-        local s, e = wordRegex:match_str(line)
-        if not s then
-            break
-        end
-        local startCol, endCol = s + lastOff, e + lastOff - 1
-        if col >= startCol and col <= endCol then
-            table.insert(ranges, {startCol, endCol})
-            while col and col <= endCol do
-                lastIdx = lastIdx + 1
-                col = cols[lastIdx]
-            end
-        end
-        lastOff = lastOff + e
-        line = line:sub(e + 1)
-    end
-    return ranges
 end
 
 local function isFloatWin(winid)
@@ -245,28 +229,20 @@ function M.findChar(backward)
             augroup END
         ]])
     end
-    local hlPriority = getHintPriority(bufnr, lnum - 1, #curLine)
-
-    local wordRanges
-    if not disableWordsHl then
-        wordRanges = findWordRangesInLineWithCols(curLine, cols)
-        for _, range in ipairs(wordRanges) do
-            local startCol, endCol = unpack(range)
-            setVirtTextOverlap(bufnr, lnum - 1, startCol - 1, curLine:sub(startCol, endCol),
-                'fFHintWords', {priority = hlPriority - 2})
-        end
-    end
     context = {
         char = char,
         lnum = lnum,
         cols = cols,
         virtTextIds = {},
-        wordRanges = wordRanges,
         bufnr = bufnr,
         winid = winid,
         changedtick = api.nvim_buf_get_changedtick(bufnr),
-        hlPriority = hlPriority
+        hlPriority = getHintPriority(bufnr, lnum - 1, #curLine)
     }
+    if not disableWordsHl then
+        highlightWords(context, curLine)
+    end
+
     local nextColIdx
     local cnt = vim.v.count1
     if backward then

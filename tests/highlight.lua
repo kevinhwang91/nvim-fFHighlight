@@ -117,3 +117,31 @@ assert(after[34].text == '4' and after[52].text == '中')
 assert(after[19].text == '9' and after[73].text == '9')
 assert(after[16].text == '中' and after[76].text == '中')
 assert(vim.tbl_count(after) == 30)
+
+local function words(group)
+    local byCol = {}
+    for _, mark in ipairs(marks()) do
+        local text, hl = unpack(mark[4].virt_text[1])
+        if hl == group then
+            byCol[mark[3]] = text
+        end
+    end
+    return byCol
+end
+
+vim.cmd('setlocal iskeyword+=-')
+line('x 中-中 bb a中')
+motion('f中', 2)
+plugin.move()
+assert(vim.deep_equal(words('fFHintWords'), {[2] = '中-中', [13] = 'a中'}))
+assert(vim.deep_equal(words('fFHintCurrentWord'), {[2] = '中-中'}))
+motion(';', 6)
+plugin.move()
+assert(vim.deep_equal(words('fFHintCurrentWord'), {[2] = '中-中'}))
+motion(';', 14)
+plugin.move()
+assert(vim.deep_equal(words('fFHintCurrentWord'), {[13] = 'a中'}))
+motion('F ', 12)
+plugin.move()
+assert(next(words('fFHintWords')) == nil)
+assert(next(words('fFHintCurrentWord')) == nil)
