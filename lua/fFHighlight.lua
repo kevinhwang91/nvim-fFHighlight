@@ -52,46 +52,13 @@ local function getHighestVirtTextPriorityInLine(bufnr, row)
     return max
 end
 
-local function clearVirtText(bufnr)
-    bufnr = bufnr or api.nvim_get_current_buf()
-    api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
-end
+local context
 
----@class Context
----@field char string
----@field lnum number
----@field cols number[]
----@field virtTextIds? number[]
----@field wordRanges? table<number, number[]>
----@field curWordVirtTextId? number
----@field bufnr number
----@field winid number
----@field hlPriority number
-local Context = {}
-function Context:build(char, lnum, cols, wordRanges, bufnr, winid, hlPriority)
-    self.char = char
-    self.lnum = lnum
-    self.cols = cols
-    self.virtTextIds = nil
-    self.wordRanges = wordRanges
-    self.curWordVirtTextId = nil
-    self.bufnr = bufnr
-    self.winid = winid
-    self.hlPriority = hlPriority
-end
-
-function Context:valid()
-    local charValid = type(self.char) == 'string' and #self.char > 0
-    local indexValid = type(self.lnum) == 'number' and type(self.cols) == 'table'
-    local winValid = self.winid and self.winid > 0 and api.nvim_win_is_valid(self.winid)
-    return charValid and indexValid and winValid
-end
-
-function Context:refreshHint(backwardColIdx, forwardColIdx)
-    local bufnr, lnum, cols, char = self.bufnr, self.lnum, self.cols, self.char
+local function refreshHint(ctx, backwardColIdx, forwardColIdx)
+    local bufnr, lnum, cols, char = ctx.bufnr, ctx.lnum, ctx.cols, ctx.char
     local changedIds = {}
-    local priority = self.hlPriority
-    if not self.virtTextIds then
+    local priority = ctx.hlPriority
+    if not ctx.virtTextIds then
         local virtTextIds = {}
         for _, col in ipairs(cols) do
             local id = setVirtTextOverlap(bufnr, lnum - 1, col - 1, char, 'fFHintChar',
@@ -101,11 +68,11 @@ function Context:refreshHint(backwardColIdx, forwardColIdx)
                 changedIds[id] = true
             end
         end
-        self.virtTextIds = virtTextIds
+        ctx.virtTextIds = virtTextIds
     end
 
     for i = math.min(backwardColIdx - numberHintThreshold, #cols), 1, -1 do
-        local id = self.virtTextIds[i]
+        local id = ctx.virtTextIds[i]
         local col = cols[i]
         local num = backwardColIdx - i
         if num > 9 then
@@ -116,7 +83,7 @@ function Context:refreshHint(backwardColIdx, forwardColIdx)
         changedIds[id] = true
     end
     for i = forwardColIdx + numberHintThreshold, #cols do
-        local id = self.virtTextIds[i]
+        local id = ctx.virtTextIds[i]
         local col = cols[i]
         local num = i - forwardColIdx
         if num > 9 then
@@ -126,7 +93,7 @@ function Context:refreshHint(backwardColIdx, forwardColIdx)
             {id = id, priority = priority})
         changedIds[id] = true
     end
-    for i, id in ipairs(self.virtTextIds) do
+    for i, id in ipairs(ctx.virtTextIds) do
         if not changedIds[id] then
             local col = cols[i]
             setVirtTextOverlap(bufnr, lnum - 1, col - 1, char, 'fFHintChar',
@@ -135,14 +102,14 @@ function Context:refreshHint(backwardColIdx, forwardColIdx)
     end
 end
 
-function Context:refreshCurrentWord(curColIdx)
-    if not self.wordRanges then
+local function refreshCurrentWord(ctx, curColIdx)
+    if not ctx.wordRanges then
         return
     end
-    local bufnr, lnum = self.bufnr, self.lnum
-    local curCol = self.cols[curColIdx]
+    local bufnr, lnum = ctx.bufnr, ctx.lnum
+    local curCol = ctx.cols[curColIdx]
     local startCol, endCol
-    for _, range in ipairs(self.wordRanges) do
+    for _, range in ipairs(ctx.wordRanges) do
         local s, e = unpack(range)
         if s <= curCol and curCol <= e then
             startCol, endCol = s, e
@@ -152,36 +119,24 @@ function Context:refreshCurrentWord(curColIdx)
 
     if startCol and endCol then
         local curLine = api.nvim_get_current_line()
-        if not self.curWordVirtTextId then
-            Context.curWordVirtTextId = setVirtTextOverlap(bufnr, lnum - 1, startCol - 1,
-                curLine:sub(startCol, endCol), 'fFHintCurrentWord', {priority = self.hlPriority - 1})
-        else
-            setVirtTextOverlap(bufnr, lnum - 1, startCol - 1, curLine:sub(startCol, endCol),
-                'fFHintCurrentWord', {id = self.curWordVirtTextId, priority = self.hlPriority - 1})
-        end
+        ctx.curWordVirtTextId = setVirtTextOverlap(bufnr, lnum - 1, startCol - 1,
+            curLine:sub(startCol, endCol), 'fFHintCurrentWord',
+            {id = ctx.curWordVirtTextId, priority = ctx.hlPriority - 1})
     end
 end
 
-local function binarySearch(items, element, comp)
-    vim.validate({items = {items, 'table'}, comp = {comp, 'function', true}})
-    if not comp then
-        comp = function(a, b)
-            return a - b
-        end
-    end
-    local min, max = 1, #items
+local function findColIndex(cols, col)
+    local min, max = 1, #cols
     while min <= max do
         local mid = math.floor((min + max) / 2)
-        local r = comp(items[mid], element)
-        if r == 0 then
+        if cols[mid] == col then
             return mid
-        elseif r > 0 then
+        elseif cols[mid] > col then
             max = mid - 1
         else
             min = mid + 1
         end
     end
-    return -min
 end
 
 local function findCharColsInLine(line, char, col)
@@ -261,16 +216,38 @@ function M.findChar(backward)
     end
     -- getchar() consumes typeahead and returns a codepoint, or a string for special keys.
     local ok, key = pcall(fn.getchar)
-    if signId then
+    if signId and api.nvim_buf_is_valid(bufnr) then
         fn.sign_unplace(signGroup, {buffer = bufnr, id = signId})
     end
     if not ok or type(key) ~= 'number' or key <= 0 or key == 3 or key == 27 then
         return
     end
+    if winid ~= api.nvim_get_current_win() or bufnr ~= api.nvim_get_current_buf() then
+        return
+    end
     local char = fn.nr2char(key)
     local curLine = api.nvim_get_current_line()
     local cols, curColIdx = findCharColsInLine(curLine, char, curCol)
-    clearVirtText(bufnr)
+    fn.setcharsearch({char = char, forward = backward and 0 or 1, ['until'] = 0})
+    if #cols == 0 then
+        M.dispose()
+        return
+    end
+    if context and context.bufnr ~= bufnr then
+        M.dispose()
+    end
+    if context then
+        api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
+    else
+        cmd([[
+            augroup fFHighlight
+                au!
+                au CursorMoved <buffer> lua require('fFHighlight').move()
+                au InsertEnter,BufLeave,WinLeave <buffer> lua require('fFHighlight').dispose()
+                au TextChanged <buffer> lua require('fFHighlight').dispose(true)
+            augroup END
+        ]])
+    end
     local hlPriority = getHighestVirtTextPriorityInLine(bufnr, lnum - 1) + 3
 
     local wordRanges
@@ -282,14 +259,16 @@ function M.findChar(backward)
                 'fFHintWords', {priority = hlPriority - 2})
         end
     end
-    Context:build(char, lnum, cols, wordRanges, bufnr, winid, hlPriority)
-    cmd([[
-        augroup fFHighlight
-            au!
-            au CursorMoved * lua require('fFHighlight').move()
-            au InsertEnter,TextChanged * lua require('fFHighlight').dispose()
-        augroup END
-    ]])
+    context = {
+        char = char,
+        lnum = lnum,
+        cols = cols,
+        wordRanges = wordRanges,
+        bufnr = bufnr,
+        winid = winid,
+        changedtick = api.nvim_buf_get_changedtick(bufnr),
+        hlPriority = hlPriority
+    }
     local nextColIdx
     local cnt = vim.v.count1
     if backward then
@@ -305,40 +284,47 @@ function M.findChar(backward)
             curColIdx = -curColIdx
             backwardColIdx, forwardColIdx = curColIdx + 1, curColIdx
         end
-        Context:refreshHint(backwardColIdx, forwardColIdx)
+        refreshHint(context, backwardColIdx, forwardColIdx)
     end
-    fn.setcharsearch({char = char, forward = backward and 0 or 1, ['until'] = 0})
 end
 
 function M.move()
-    if not Context:valid() then
+    local ctx = context
+    if not ctx then
+        return
+    end
+    local lnum, col = unpack(api.nvim_win_get_cursor(0))
+    if ctx.winid ~= api.nvim_get_current_win() or ctx.bufnr ~= api.nvim_get_current_buf()
+        or ctx.lnum ~= lnum or ctx.changedtick ~= api.nvim_buf_get_changedtick(ctx.bufnr) then
         M.dispose()
         return
     end
-
-    local winid = api.nvim_get_current_win()
-    local cursor = api.nvim_win_get_cursor(winid)
-    local lnum, col = unpack(cursor)
-    local curColIdx = binarySearch(Context.cols, col + 1)
-    if winid == Context.winid and lnum == Context.lnum and curColIdx > 0 then
-        Context:refreshHint(curColIdx, curColIdx)
-        Context:refreshCurrentWord(curColIdx)
-        local fdo = vim.o.foldopen
-        if fdo:find('all', 1, true) or fdo:find('hor', 1, true) then
-            cmd('norm! zv')
-        end
-    else
+    local idx = findColIndex(ctx.cols, col + 1)
+    if not idx then
         M.dispose()
+        return
+    end
+    refreshHint(ctx, idx, idx)
+    refreshCurrentWord(ctx, idx)
+    local fdo = vim.o.foldopen
+    if fdo:find('all', 1, true) or fdo:find('hor', 1, true) then
+        cmd('norm! zv')
     end
 end
 
-function M.dispose()
-    local bufnr
-    if Context.bufnr and Context.bufnr > 0 and api.nvim_buf_is_valid(Context.bufnr) then
-        bufnr = Context.bufnr
+function M.dispose(onlyIfChanged)
+    if not context then
+        return
     end
-    Context:build()
-    clearVirtText(bufnr)
+    local bufnr = context.bufnr
+    if api.nvim_buf_is_loaded(bufnr) then
+        -- TextChanged can be delivered after a search for an edit that preceded it.
+        if onlyIfChanged and context.changedtick == api.nvim_buf_get_changedtick(bufnr) then
+            return
+        end
+        api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
+    end
+    context = nil
     cmd('au! fFHighlight')
 end
 
